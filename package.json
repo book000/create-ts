@@ -19,7 +19,7 @@
     "templates"
   ],
   "engines": {
-    "node": "v26.13.1"
+    "node": "26.14.0"
   },
   "scripts": {
     "preinstall": "npx only-allow pnpm",
