@@ -34,10 +34,10 @@ Run `pnpm lint` and `pnpm test` before committing. Node.js is pinned in `.node-v
 - `src/generate.ts`: patch / transform helpers (`patchPackageJson`, `patchTsConfig`, `patchDockerWorkflow`, `generateGitignore`, `updateDepcheck`). `generateGitignore` reads a template; the others are pure. Keep them free of other side effects so they stay unit-testable.
 - `src/validate.ts`: validators for project, organization, repository names and the license identifier.
 - `src/types.ts`: `ProjectOptions`, `Variant`, `TemplateConfig`.
-- `templates/`: the payload copied into generated projects: `nodejs/common` (shared files), `nodejs/<variant>` (`template.json`, `package.json`, `pnpm-lock.yaml`, sources, tests), `workflows/`, `gitignore/`. Adding a variant means adding its directory with a `template.json` and extending `Variant` (`src/types.ts`), `VALID_VARIANTS` and the prompt options (`src/prompts.ts`). `nodejs/common/Dockerfile` is multi-stage: a `builder` stage runs `pnpm run build`, and the `runner` stage installs production dependencies only and starts `node dist/src/main.js` through `entrypoint.sh`. The entry point follows `outDir`/`rootDir` in `nodejs/common/tsconfig.json`, and the pnpm tag of the `ghcr.io/pnpm/pnpm` image in the Dockerfile must equal the pnpm version in `nodejs/common/.devcontainer/devcontainer.json`.
-- `test/`: vitest unit tests for `generate.ts` and `validate.ts`, plus `test/dockerfile-pnpm.test.ts`, which checks that the pnpm versions in the Dockerfile and `nodejs/common/.devcontainer/devcontainer.json` agree.
+- `templates/`: the payload copied into generated projects: `nodejs/common` (shared files), `nodejs/<variant>` (`template.json`, `package.json`, `pnpm-lock.yaml`, sources, tests), `workflows/`, `gitignore/`. Adding a variant means adding its directory with a `template.json` and extending `Variant` (`src/types.ts`), `VALID_VARIANTS` and the prompt options (`src/prompts.ts`). `nodejs/common/Dockerfile` is multi-stage: a `builder` stage runs `pnpm run build`, a separate `prod-deps` stage installs production dependencies only, and the `runner` stage is built from a plain `node:26-alpine` (not from `base`), copies `package.json`, the production `node_modules` and `dist/`, contains no pnpm, and starts `node dist/src/main.js` through `entrypoint.sh`. The entry point follows `outDir`/`rootDir` in `nodejs/common/tsconfig.json`, and the pnpm tag of the `ghcr.io/pnpm/pnpm` image in the Dockerfile must equal the pnpm version in `nodejs/common/.devcontainer/devcontainer.json`.
+- `test/`: vitest unit tests for `generate.ts` and `validate.ts`, plus `test/dockerfile-pnpm.test.ts`, which checks that the pnpm versions in the Dockerfile and `nodejs/common/.devcontainer/devcontainer.json` agree, and `test/template-scripts.test.ts`, which checks the scripts convention of every variant plus the entrypoint, tsconfig output path and Dockerfile agreement.
 - `typings/`: stub declarations for tsdown's optional peer dependencies.
-- `.github/workflows/template-docker-build.yml`: for every variant (`base`, `config-batch`, `fastify`, `discord-bot`) in both CommonJS and ESM it generates a project with `--docker`, builds the image, checks that the image has `dist/src/main.js`, no `src/`, and no `tsx`/`typescript`, and starts the container.
+- `.github/workflows/template-docker-build.yml`: for every variant (`base`, `config-batch`, `fastify`, `discord-bot`) in both CommonJS and ESM it generates a project with `--docker`, builds the image, checks that the image has `dist/src/main.js`, no `src/`, and no `tsx`/`typescript`, no pnpm, and starts the container. The `generated-project` job also builds each generated project and starts it with `pnpm start` outside Docker (per-variant expectations, plus a check that `pnpm start` fails without `dist/`).
 - `.github/workflows/release.yml`: on every push to `main` / `master`, bumps the version from commit types (the bump rules are the `custom_release_rules` in that workflow), tags, builds, lints and runs `pnpm publish`. Do not bump the version in `package.json` or publish manually.
 
 ## templates/ is not linted
@@ -45,6 +45,18 @@ Run `pnpm lint` and `pnpm test` before committing. Node.js is pinned in `.node-v
 `templates/**` is excluded from ESLint (`eslint.config.mjs`), Prettier (`lint:prettier` only checks `src`) and vitest (`vitest.config.ts`). Files there are copied into generated projects and are validated by those projects' own CI. Do not "fix" them to satisfy this repository's lint rules. Each variant's `pnpm-lock.yaml` must match its `package.json`, because the generator runs `pnpm install --frozen-lockfile`.
 
 The Fastify template's test script enables Node.js VM modules for ESM dependencies used by request injection and requires Node.js 24.9 or later (the template pins 26.13.1).
+
+## Generated project scripts
+
+Every variant's `package.json` follows the same scripts convention.
+
+- `build` is compile only (`tsc`).
+- `start` runs the already-built output only (`node dist/src/main.js`).
+- `dev` is the only script that runs TypeScript directly (`tsx watch ./src/main.ts`).
+- There is no `prestart` that builds, so a missing or stale `dist/` fails loudly.
+- The Docker entrypoint runs `exec node dist/src/main.js` directly and never `pnpm start`.
+
+`start`, `entrypoint.sh` and the `outDir`/`rootDir` of `nodejs/common/tsconfig.json` must agree and change together. `test/template-scripts.test.ts` guards this for every variant.
 
 ## Conventions
 

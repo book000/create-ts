@@ -23,7 +23,11 @@ COPY src src
 
 RUN pnpm run build
 
-FROM base AS runner
+FROM base AS prod-deps
+
+RUN --mount=type=cache,id=pnpm,target=/pnpm/store pnpm install --frozen-lockfile --offline --prod
+
+FROM node:26-alpine AS runner
 
 # hadolint ignore=DL3018
 RUN apk update && \
@@ -33,8 +37,10 @@ RUN apk update && \
   echo "Asia/Tokyo" > /etc/timezone && \
   apk del tzdata
 
-RUN --mount=type=cache,id=pnpm,target=/pnpm/store pnpm install --frozen-lockfile --offline --prod
+WORKDIR /app
 
+COPY --from=prod-deps /app/package.json ./package.json
+COPY --from=prod-deps /app/node_modules ./node_modules
 COPY --from=builder /app/dist ./dist
 COPY entrypoint.sh .
 RUN chmod +x entrypoint.sh

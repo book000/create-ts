@@ -31,7 +31,9 @@ const BASE_PACKAGE_JSON = {
   author: 'book000',
   scripts: {
     preinstall: 'npx only-allow pnpm',
-    start: 'tsx ./src/main.ts',
+    start: 'node dist/src/main.js',
+    dev: 'tsx watch ./src/main.ts',
+    build: 'tsc',
     test: 'jest --runInBand --passWithNoTests',
   },
   devDependencies: {

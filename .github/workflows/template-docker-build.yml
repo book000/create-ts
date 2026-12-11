@@ -102,6 +102,70 @@ jobs:
       - name: Test generated project
         run: pnpm --dir "$RUNNER_TEMP/template-probe" run test
 
+      - name: Build generated project
+        run: pnpm --dir "$RUNNER_TEMP/template-probe" run build
+
+      - name: Start the generated base project
+        if: matrix.variant == 'base'
+        working-directory: ${{ runner.temp }}/template-probe
+        run: |
+          pnpm start > "$RUNNER_TEMP/start.log" 2>&1 || { cat "$RUNNER_TEMP/start.log"; exit 1; }
+          cat "$RUNNER_TEMP/start.log"
+          grep -Fx 'Hello, World!' "$RUNNER_TEMP/start.log"
+
+      - name: Start the generated config-batch project
+        if: matrix.variant == 'config-batch'
+        working-directory: ${{ runner.temp }}/template-probe
+        run: |
+          mkdir data
+          echo '{}' > data/config.json
+          pnpm start > "$RUNNER_TEMP/start.log" 2>&1 || { cat "$RUNNER_TEMP/start.log"; exit 1; }
+          cat "$RUNNER_TEMP/start.log"
+          if grep -E 'ERR_MODULE_NOT_FOUND|Cannot find module' "$RUNNER_TEMP/start.log"; then exit 1; fi
+
+      - name: Start the generated discord-bot project
+        if: matrix.variant == 'discord-bot'
+        working-directory: ${{ runner.temp }}/template-probe
+        run: |
+          mkdir data
+          echo '{"token":"dummy"}' > data/config.json
+          if timeout 60 pnpm start > "$RUNNER_TEMP/start.log" 2>&1; then
+            echo 'Expected the bot to exit non-zero with an invalid token' >&2
+            cat "$RUNNER_TEMP/start.log"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/start.log"
+          if grep -E 'ERR_MODULE_NOT_FOUND|Cannot find module' "$RUNNER_TEMP/start.log"; then exit 1; fi
+          grep -F 'DiscordjsError' "$RUNNER_TEMP/start.log"
+
+      - name: Start the generated fastify project
+        if: matrix.variant == 'fastify'
+        working-directory: ${{ runner.temp }}/template-probe
+        run: |
+          setsid pnpm start > "$RUNNER_TEMP/start.log" 2>&1 &
+          pid=$!
+          trap 'kill -- -"$pid" 2>/dev/null || true' EXIT
+          body=''
+          for _ in $(seq 1 30); do
+            if body="$(curl -fsS http://127.0.0.1:3000/)"; then break; fi
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/start.log"
+          test "$body" = '{"status":"ok"}'
+
+      - name: Start fails without a build
+        if: matrix.variant == 'base' && matrix.module == 'cjs'
+        working-directory: ${{ runner.temp }}/template-probe
+        run: |
+          rm -rf dist
+          if pnpm start > "$RUNNER_TEMP/start.log" 2>&1; then
+            echo 'Expected pnpm start to fail without dist/' >&2
+            cat "$RUNNER_TEMP/start.log"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/start.log"
+          grep -E 'Cannot find module|MODULE_NOT_FOUND' "$RUNNER_TEMP/start.log"
+
   docker-build:
     name: Docker build (${{ matrix.variant }}, ${{ matrix.module }})
     runs-on: ubuntu-latest
@@ -154,7 +218,10 @@ jobs:
             test -f dist/src/main.js &&
             test ! -e src &&
             test ! -e node_modules/tsx &&
-            test ! -e node_modules/typescript
+            test ! -e node_modules/typescript &&
+            ! command -v pnpm &&
+            test ! -e /opt/pnpm &&
+            test ! -e /usr/local/bin/pnpm
           '
 
       - name: Start the base container
